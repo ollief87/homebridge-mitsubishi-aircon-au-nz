@@ -3,11 +3,10 @@
 // never sends it.
 import { Unit, WorkMode } from '../data.js';
 import { MelviewMitsubishiHomebridgePlatform } from '../platform.js';
-import { CharacteristicValue, PlatformAccessory, Service } from 'homebridge';
+import { CharacteristicValue, PlatformAccessory, Service, WithUUID } from 'homebridge';
 import { AbstractService } from './abstractService.js';
 import { HeatCoolService } from './heatCoolService.js';
 import { Command, CommandPower, CommandRotationSpeed, inStartupGuard } from '../melviewCommand.js';
-import { WithUUID } from 'hap-nodejs';
 
 class CommandFanMode {
   declare private readonly device: Unit;

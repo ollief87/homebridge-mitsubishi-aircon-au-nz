@@ -1,5 +1,5 @@
 import { MelviewMitsubishiHomebridgePlatform } from '../platform.js';
-import { CharacteristicValue, PlatformAccessory, Service } from 'homebridge';
+import { CharacteristicValue, PlatformAccessory, Service, WithUUID } from 'homebridge';
 import { WorkMode } from '../data.js';
 import { AbstractService } from './abstractService.js';
 import { HeatCoolService } from './heatCoolService.js';
@@ -8,7 +8,6 @@ import {
   CommandTargetHumidifierDehumidifierState,
   inStartupGuard,
 } from '../melviewCommand.js';
-import { WithUUID } from 'hap-nodejs';
 
 export class DryService extends AbstractService {
   public constructor(

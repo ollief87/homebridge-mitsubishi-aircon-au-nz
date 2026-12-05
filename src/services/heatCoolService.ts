@@ -1,5 +1,5 @@
 import { MelviewMitsubishiHomebridgePlatform } from '../platform.js';
-import { CharacteristicValue, PlatformAccessory, Service } from 'homebridge';
+import { CharacteristicValue, PlatformAccessory, Service, WithUUID } from 'homebridge';
 import { WorkMode } from '../data.js';
 import { AbstractService } from './abstractService.js';
 import {
@@ -11,7 +11,6 @@ import {
   fanPercentFor,
   inStartupGuard,
 } from '../melviewCommand.js';
-import { WithUUID } from 'hap-nodejs';
 
 export class HeatCoolService extends AbstractService {
   public readonly accessories: PlatformAccessory[] = [];
@@ -21,8 +20,9 @@ export class HeatCoolService extends AbstractService {
   ) {
     super(platform, accessory);
 
+    // onGet handlers receive (context, connection); don't let a context be read as `mode`.
     this.service.getCharacteristic(this.hap.Characteristic.CurrentHeaterCoolerState)
-      .onGet(this.getCurrentHeaterCoolerState.bind(this));
+      .onGet(() => this.getCurrentHeaterCoolerState());
     this.service.getCharacteristic(this.hap.Characteristic.TargetHeaterCoolerState)
       .onSet(this.setTargetHeaterCoolerState.bind(this))
       .onGet(this.getTargetHeaterCoolerState.bind(this));
