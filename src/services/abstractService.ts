@@ -1,7 +1,6 @@
-import { API, HAP, CharacteristicValue, Logger, PlatformAccessory, Service } from 'homebridge';
+import { API, HAP, CharacteristicValue, Logger, PlatformAccessory, Service, WithUUID } from 'homebridge';
 import { MelviewMitsubishiHomebridgePlatform } from '../platform.js';
 import { Unit } from '../data.js';
-import { WithUUID } from 'hap-nodejs';
 
 export abstract class AbstractService {
   public readonly api: API;

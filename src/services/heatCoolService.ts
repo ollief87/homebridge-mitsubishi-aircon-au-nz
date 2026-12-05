@@ -1,5 +1,5 @@
 import { MelviewMitsubishiHomebridgePlatform } from '../platform.js';
-import { CharacteristicValue, PlatformAccessory, Service } from 'homebridge';
+import { CharacteristicValue, PlatformAccessory, Service, WithUUID } from 'homebridge';
 import { WorkMode } from '../data.js';
 import { AbstractService } from './abstractService.js';
 import {
@@ -7,8 +7,10 @@ import {
   CommandRotationSpeed,
   CommandTargetHeaterCoolerState,
   CommandTemperature,
+  fanCodes,
+  fanPercentFor,
+  inStartupGuard,
 } from '../melviewCommand.js';
-import { WithUUID } from 'hap-nodejs';
 
 export class HeatCoolService extends AbstractService {
   public readonly accessories: PlatformAccessory[] = [];
@@ -18,8 +20,9 @@ export class HeatCoolService extends AbstractService {
   ) {
     super(platform, accessory);
 
+    // onGet handlers receive (context, connection); don't let a context be read as `mode`.
     this.service.getCharacteristic(this.hap.Characteristic.CurrentHeaterCoolerState)
-      .onGet(this.getCurrentHeaterCoolerState.bind(this));
+      .onGet(() => this.getCurrentHeaterCoolerState());
     this.service.getCharacteristic(this.hap.Characteristic.TargetHeaterCoolerState)
       .onSet(this.setTargetHeaterCoolerState.bind(this))
       .onGet(this.getTargetHeaterCoolerState.bind(this));
@@ -82,9 +85,22 @@ export class HeatCoolService extends AbstractService {
   }
 
   async setActive(value: CharacteristicValue) {
-    await this.platform.melviewService?.command(
-      new CommandPower(value, this.device, this.platform),
-    );
+    // PATCHED (home-lab docs/patches): powering the main control ON while the unit is in
+    // DRY or FAN used to send only PW1, leaving the unit in DRY/FAN. Restore the last
+    // heat/cool/auto mode with it, so the main control always takes the unit out of DRY/FAN.
+    const curMode = this.device.state?.setmode;
+    if (value === 1 && (curMode === WorkMode.DRY || curMode === WorkMode.FAN)) {
+      const target = this.accessory.context.lastHeatCoolTarget ?? this.hap.Characteristic.TargetHeaterCoolerState.AUTO;
+      this.platform.log.info('Main control ON from mode', curMode, '-> restoring heat/cool target', target);
+      await this.platform.melviewService?.command(
+        new CommandPower(value, this.device, this.platform),
+        new CommandTargetHeaterCoolerState(target, this.device, this.platform),
+      );
+    } else {
+      await this.platform.melviewService?.command(
+        new CommandPower(value, this.device, this.platform),
+      );
+    }
     this.platform.log.debug('power*** value', value);
 
     const b = this.accessory.context.device.state!;//.zones[1].zoneid;
@@ -223,6 +239,7 @@ export class HeatCoolService extends AbstractService {
 
   async setTargetHeaterCoolerState(value: CharacteristicValue) {
     this.platform.log.debug('setTargetHeaterCoolerState ->', value);
+    this.accessory.context.lastHeatCoolTarget = value; // PATCHED: remembered for setActive
     await this.platform.melviewService?.command(
       new CommandTargetHeaterCoolerState(value, this.device, this.platform));
     const c = this.hap.Characteristic;
@@ -262,6 +279,9 @@ export class HeatCoolService extends AbstractService {
   }
 
   async setRotationSpeed(value: CharacteristicValue) {
+    if (inStartupGuard(this.platform.log, 'RotationSpeed ' + value)) {
+      return; // PATCHED
+    }
     this.platform.log.debug('RotationSpeed ->', value);
     this.platform.melviewService?.command(
       new CommandRotationSpeed(value, this.device, this.platform));
@@ -269,6 +289,10 @@ export class HeatCoolService extends AbstractService {
 
   async getRotationSpeed(): Promise<CharacteristicValue> {
     const fan = this.device.state!.setfan;
+    // PATCHED: use the unit's real fan stages when known; stock mapping otherwise.
+    if (fanCodes(this.device)) {
+      return fanPercentFor(this.device, fan);
+    }
     switch (fan) {
     case 1:
       return 20;

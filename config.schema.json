@@ -24,6 +24,12 @@
         "default": false,
         "description": "Dry mode is still in development and is subject to bugs."
       },
+      "fan": {
+        "title": "Enable Fan Mode (experimental)",
+        "type": "boolean",
+        "default": false,
+        "description": "Adds a <room> Fan Mode fan to HomeKit that switches the unit into fan-only mode. Local patch, subject to bugs."
+      },
       "displayHalfDegreeTemperature": {
         "title": "Display Half-Degree Temperature",
         "type": "boolean",
