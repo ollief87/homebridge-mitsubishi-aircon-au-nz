@@ -1,6 +1,6 @@
-import { API, PlatformAccessory, CharacteristicValue, HAP } from 'homebridge';
+import { API, PlatformAccessory, CharacteristicValue, HAP, Service } from 'homebridge';
 import { MelviewMitsubishiHomebridgePlatform } from './platform.js';
-import { Unit, Zones } from './data.js';
+import { State, Unit, Zones } from './data.js';
 import { CommandZone } from './melviewCommand.js';
 import { MelviewService } from './melviewService.js';
 
@@ -12,6 +12,8 @@ export class ZoneAccessory {
   //protected service: Service;
   public melviewService?: MelviewService;
   public readonly accessories: PlatformAccessory[] = [];
+  declare private zoneService: Service; // PATCHED (declare: no emitted field, as deployed)
+  declare private lastPushed?: CharacteristicValue;
 
   constructor(
         public readonly platform: MelviewMitsubishiHomebridgePlatform,
@@ -34,6 +36,7 @@ export class ZoneAccessory {
           service = accessory.addService(this.hap.Service.Fanv2);
           //this.service = new this.service(this.Service.Switch)
         }
+        this.zoneService = service; // PATCHED: kept for snap-back + sync
         //this.platform.log.info('DeviceList **POWER**', accessory, accessory.context.device.state.power);
         service.getCharacteristic(this.hap.Characteristic.Active)
           .onGet(this.handleOnGet.bind(this))
@@ -49,6 +52,7 @@ export class ZoneAccessory {
               // this.platform.log.debug('Updating Accessory State:',
               //   this.accessory.context.device.unitid);
               this.accessory.context.device.state = s;
+              this.syncZoneTile(); // PATCHED
             })
             .catch(e => {
               this.platform.log.error('Unable to find accessory status. Check the network');
@@ -99,7 +103,43 @@ export class ZoneAccessory {
   /**
     * Handle requests to set the "On" characteristic
     */
+  // PATCHED (home-lab docs/patches): the main unit's live power state. Read from the MAIN
+  // accessory (updated instantly by commands), not this zone's own 5 s-polled copy, so
+  // "AC on, then zone on" straight away is not wrongly refused.
+  unitPower(): number | undefined {
+    const mainUuid = this.api.hap.uuid.generate(this.accessory.context.device.unitid);
+    const main = this.platform.accessories.find(a => a.UUID === mainUuid);
+    const st = main?.context?.device?.state ?? this.accessory.context.device.state;
+    return st?.power;
+  }
+
+  // PATCHED: push the zone tile when it changes: ON only if the unit is on AND the zone is
+  // open. Upstream only updated zones when the MAIN control's power was toggled, so turning
+  // the unit on/off from the Dehumidifier/Fan tiles or the Mitsubishi app left zones stale.
+  syncZoneTile(): void {
+    const st: State | undefined = this.accessory.context.device.state;
+    const z = st?.zones?.find(zone => zone.name === this.accessory.displayName);
+    if (!z) {
+      return;
+    }
+    const v = this.unitPower() === 1 ? z.status : 0;
+    if (this.lastPushed !== v) {
+      this.lastPushed = v;
+      this.zoneService.updateCharacteristic(this.hap.Characteristic.Active, v);
+    }
+  }
+
   async handleOnSet(value: CharacteristicValue) {
+    // PATCHED: a zone can't be turned ON while the unit is off -- don't send the command,
+    // and snap the tile back to off. Turning a zone OFF is still allowed (closes it).
+    if (value === 1 && this.unitPower() === 0) {
+      this.platform.log.info('Zone', this.accessory.displayName, 'ON ignored: unit is off');
+      setTimeout(() => {
+        this.lastPushed = 0;
+        this.zoneService.updateCharacteristic(this.hap.Characteristic.Active, 0);
+      }, 1000);
+      return;
+    }
     //returns the stored zone information block based on name e.g. { zoneid: 1, status: 1, name: 'Dining' }
     const zones: Zones[] = this.accessory.context.device.state.zones;
     const zoneinfo = zones.find(zone => zone.name === this.accessory.displayName);

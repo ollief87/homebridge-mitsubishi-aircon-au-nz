@@ -2,9 +2,11 @@ import { MelviewMitsubishiHomebridgePlatform } from '../platform.js';
 import { CharacteristicValue, PlatformAccessory, Service } from 'homebridge';
 import { WorkMode } from '../data.js';
 import { AbstractService } from './abstractService.js';
+import { HeatCoolService } from './heatCoolService.js';
 import {
   CommandPower, CommandRotationSpeed,
   CommandTargetHumidifierDehumidifierState,
+  inStartupGuard,
 } from '../melviewCommand.js';
 import { WithUUID } from 'hap-nodejs';
 
@@ -18,7 +20,10 @@ export class DryService extends AbstractService {
     this.service.getCharacteristic(this.hap.Characteristic.CurrentHumidifierDehumidifierState)
       .onGet(this.getCurrentHumidifierDehumidifierState.bind(this));
 
+    // PATCHED: dehumidify is the only target the AC supports; without this Home offers
+    // Humidifier/Auto too, and picking either silently does nothing.
     this.service.getCharacteristic(this.hap.Characteristic.TargetHumidifierDehumidifierState)
+      .setProps({ validValues: [this.hap.Characteristic.TargetHumidifierDehumidifierState.DEHUMIDIFIER] })
       .onSet(this.setTargetHumidifierDehumidifierState.bind(this))
       .onGet(this.getTargetHumidifierDehumidifierState.bind(this));
     // this.service.getCharacteristic(this.platform.Characteristic.TargetHumidifierDehumidifierState).props
@@ -31,10 +36,10 @@ export class DryService extends AbstractService {
 
   async getActive(): Promise<CharacteristicValue> {
     this.log.info('GET DRY ACITVE [', this.getDeviceName(), '] =', this.device.state!.power, 'DRY =', this.device.state?.setmode);
+    // PATCHED: upstream also returned ACTIVE for COOL/HEAT, so the dehumidifier tile
+    // showed "on" whenever the AC was cooling or heating. Only DRY counts.
     switch (this.device.state?.setmode) {
     case WorkMode.DRY:
-    case WorkMode.COOL:
-    case WorkMode.HEAT:
       return this.device.state!.power === 0 ?
         this.hap.Characteristic.Active.INACTIVE :
         this.hap.Characteristic.Active.ACTIVE;
@@ -44,7 +49,24 @@ export class DryService extends AbstractService {
   }
 
   async setActive(value: CharacteristicValue) {
+    // PATCHED: Home re-sends Active=1 with every slider move; skip it if already on in DRY.
+    if (value === 1 && this.device.state?.power === 1 && this.device.state?.setmode === WorkMode.DRY) {
+      this.log.debug('Dehumidifier ON skipped: already on in DRY');
+      return;
+    }
     this.log.info('Setting', this.getDeviceName(), '=', value === 0 ? 'OFF' : 'ON');
+    // PATCHED: upstream sent PW0+MD2 on "off" regardless of mode, so turning the
+    // dehumidifier off (e.g. from a scene) while the AC was cooling powered the AC off
+    // and left it in DRY. Only power off if the unit is actually in DRY.
+    if (value === 0) {
+      if (this.device.state?.setmode === WorkMode.DRY) {
+        this.platform.melviewService?.command(
+          new CommandPower(0, this.device, this.platform));
+      } else {
+        this.log.info('Dehumidifier OFF ignored (unit is in mode', this.device.state?.setmode, ')');
+      }
+      return;
+    }
     this.platform.melviewService?.command(
       new CommandPower(value, this.device, this.platform),
       new CommandTargetHumidifierDehumidifierState(
@@ -91,26 +113,18 @@ export class DryService extends AbstractService {
   }
 
   async setRotationSpeed(value: CharacteristicValue) {
+    // PATCHED: Home treats 0% on this tile as OFF (it sends Active=0 too); a 0 speed write
+    // would set the unit's SHARED fan setting to Auto on the way down, so ignore it.
+    if (value === 0 || inStartupGuard(this.platform.log, 'Dehumidifier RotationSpeed ' + value)) {
+      return; // PATCHED
+    }
     this.platform.log.debug('RotationSpeed ->', value);
     this.platform.melviewService?.command(
       new CommandRotationSpeed(value, this.device, this.platform));
   }
 
+  // PATCHED: delegate to HeatCoolService so all three sliders share one mapping.
   async getRotationSpeed(): Promise<CharacteristicValue> {
-    const fan = this.device.state!.setfan;
-    switch (fan) {
-    case 1:
-      return 20;
-    case 2:
-      return 40;
-    case 3:
-      return 60;
-    case 5:
-      return 80;
-    case 6:
-      return 100;
-    default:
-      return 20;
-    }
+    return HeatCoolService.prototype.getRotationSpeed.call(this as unknown as HeatCoolService);
   }
 }
